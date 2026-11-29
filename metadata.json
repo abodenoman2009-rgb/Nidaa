@@ -1,0 +1,6 @@
+{
+  "name": "Nidaa — Global Video & Voice Calling",
+  "description": "Independent global video and voice calling PWA inspired by FaceTime and IMO with LiveKit WebRTC, private messaging, unique username discovery, and full Arabic RTL and English support.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="nidaaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0D9488"/>
+      <stop offset="100%" stop-color="#065F46"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#nidaaGrad)"/>
+  <path d="M168 184c0-22.091 17.909-40 40-40h104c22.091 0 40 17.909 40 40v144c0 22.091-17.909 40-40 40H208c-22.091 0-40-17.909-40-40V184z" fill="none" stroke="#FFFFFF" stroke-width="24" opacity="0.22"/>
+  <path d="M148 192c0-17.673 14.327-32 32-32h112c17.673 0 32 14.327 32 32v128c0 17.673-14.327 32-32 32H180c-17.673 0-32-14.327-32-32V192z" fill="#FFFFFF"/>
+  <path d="M336 218l56-34c10.6-6.43 24 1.2 24 13.64v116.72c0 12.44-13.4 20.07-24 13.64l-56-34V218z" fill="#CCFBF1"/>
+  <circle cx="212" cy="256" r="24" fill="#0D9488"/>
+</svg>

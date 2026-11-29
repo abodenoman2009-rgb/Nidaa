@@ -1,0 +1,210 @@
+// Prisma Schema for Railway PostgreSQL Deployment
+// Mirrors the relational schema managed by Nidaa's database layer.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  uid           String    @id
+  email         String    @unique
+  passwordHash  String?   @map("password_hash")
+  emailVerified Boolean   @default(false) @map("email_verified")
+  authProvider  String    @map("auth_provider")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  profile           UserProfile?
+  sentFriendships   Friendship[]       @relation("FriendshipRequester")
+  recvFriendships   Friendship[]       @relation("FriendshipRecipient")
+  blockedByMe       BlockedUser[]      @relation("BlockedOwner")
+  blockedTargets    BlockedUser[]      @relation("BlockedTarget")
+  sentMessages      Message[]
+  outgoingCalls     Call[]             @relation("CallCaller")
+  incomingCalls     Call[]             @relation("CallCallee")
+  callParticipations CallParticipant[]
+  devices           Device[]
+  pushSubscriptions PushSubscription[]
+  sessions          Session[]
+  notifications     Notification[]
+
+  @@map("users")
+}
+
+model UserProfile {
+  uid              String   @id
+  username         String   @unique
+  displayName      String   @map("display_name")
+  avatarUrl        String   @map("avatar_url")
+  presence         String   @default("offline")
+  allowCallsFrom   String   @default("everyone") @map("allow_calls_from")
+  showOnlineStatus Boolean  @default(true) @map("show_online_status")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [uid], references: [uid], onDelete: Cascade)
+
+  @@index([username])
+  @@map("user_profiles")
+}
+
+model Friendship {
+  id           String   @id
+  requesterUid String   @map("requester_uid")
+  recipientUid String   @map("recipient_uid")
+  status       String
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  requester User @relation("FriendshipRequester", fields: [requesterUid], references: [uid], onDelete: Cascade)
+  recipient User @relation("FriendshipRecipient", fields: [recipientUid], references: [uid], onDelete: Cascade)
+
+  @@unique([requesterUid, recipientUid])
+  @@map("friendships")
+}
+
+model BlockedUser {
+  ownerUid   String   @map("owner_uid")
+  blockedUid String   @map("blocked_uid")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  owner   User @relation("BlockedOwner", fields: [ownerUid], references: [uid], onDelete: Cascade)
+  blocked User @relation("BlockedTarget", fields: [blockedUid], references: [uid], onDelete: Cascade)
+
+  @@id([ownerUid, blockedUid])
+  @@map("blocked_users")
+}
+
+model Conversation {
+  id              String    @id
+  participantA    String    @map("participant_a")
+  participantB    String    @map("participant_b")
+  lastMessageText String    @default("") @map("last_message_text")
+  lastMessageAt   DateTime? @map("last_message_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  messages Message[]
+
+  @@unique([participantA, participantB])
+  @@map("conversations")
+}
+
+model Message {
+  id             String   @id
+  conversationId String   @map("conversation_id")
+  senderUid      String   @map("sender_uid")
+  type           String
+  text           String   @default("")
+  attachmentUrl  String?  @map("attachment_url")
+  attachmentName String?  @map("attachment_name")
+  attachmentMime String?  @map("attachment_mime")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderUid], references: [uid], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model Call {
+  id              String    @id
+  roomName        String    @map("room_name")
+  callerUid       String    @map("caller_uid")
+  calleeUid       String    @map("callee_uid")
+  callType        String    @map("call_type")
+  status          String
+  startedAt       DateTime? @map("started_at")
+  endedAt         DateTime? @map("ended_at")
+  durationSeconds Int       @default(0) @map("duration_seconds")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  caller       User              @relation("CallCaller", fields: [callerUid], references: [uid], onDelete: Cascade)
+  callee       User              @relation("CallCallee", fields: [calleeUid], references: [uid], onDelete: Cascade)
+  participants CallParticipant[]
+
+  @@index([callerUid, createdAt])
+  @@index([calleeUid, createdAt])
+  @@map("calls")
+}
+
+model CallParticipant {
+  callId   String    @map("call_id")
+  uid      String
+  role     String
+  joinedAt DateTime? @map("joined_at")
+  leftAt   DateTime? @map("left_at")
+
+  call Call @relation(fields: [callId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [uid], references: [uid], onDelete: Cascade)
+
+  @@id([callId, uid])
+  @@map("call_participants")
+}
+
+model Device {
+  id           String   @id
+  ownerUid     String   @map("owner_uid")
+  platform     String
+  label        String
+  lastActiveAt DateTime @default(now()) @map("last_active_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  owner User @relation(fields: [ownerUid], references: [uid], onDelete: Cascade)
+
+  @@index([ownerUid])
+  @@map("devices")
+}
+
+model PushSubscription {
+  id        String   @id
+  ownerUid  String   @map("owner_uid")
+  endpoint  String
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  owner User @relation(fields: [ownerUid], references: [uid], onDelete: Cascade)
+
+  @@index([ownerUid])
+  @@map("push_subscriptions")
+}
+
+model Session {
+  id           String   @id
+  ownerUid     String   @map("owner_uid")
+  tokenHash    String   @unique @map("token_hash")
+  userAgent    String   @map("user_agent")
+  ipAddress    String   @map("ip_address")
+  revoked      Boolean  @default(false)
+  expiresAt    DateTime @map("expires_at")
+  lastActiveAt DateTime @default(now()) @map("last_active_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  owner User @relation(fields: [ownerUid], references: [uid], onDelete: Cascade)
+
+  @@index([ownerUid])
+  @@map("sessions")
+}
+
+model Notification {
+  id           String   @id
+  recipientUid String   @map("recipient_uid")
+  type         String
+  title        String
+  body         String
+  read         Boolean  @default(false)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  recipient User @relation(fields: [recipientUid], references: [uid], onDelete: Cascade)
+
+  @@index([recipientUid, createdAt])
+  @@map("notifications")
+}
