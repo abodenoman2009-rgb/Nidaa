@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "db:migrate": "tsx scripts/migrate-firestore-to-pg.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -23,6 +24,8 @@
     "@vitejs/plugin-react": "^6.1.1",
     "argon2": "^0.45.2",
     "dotenv": "^17.2.3",
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.4",
     "eslint": "^10.16.0",
     "express": "^4.21.2",
     "firebase": "^13.4.0",

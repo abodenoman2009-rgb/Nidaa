@@ -72,6 +72,7 @@ export default function App() {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [messagesByConv, setMessagesByConv] = useState<Record<string, MessageRecord[]>>({});
   const [typingPeerUids, setTypingPeerUids] = useState<Record<string, boolean>>({});
+  const [presenceByUid, setPresenceByUid] = useState<Record<string, PresenceStatus>>({});
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -214,13 +215,21 @@ export default function App() {
           }
           if (type === 'presence:update' && typeof payload.uid === 'string') {
             const targetUid = payload.uid;
-            const presence = payload.presence as PresenceStatus;
+            const raw = String(payload.presence || '');
+            const presence: PresenceStatus =
+              raw === 'online' || raw === 'in_call' || raw === 'busy' ? raw : 'offline';
+            setPresenceByUid((prev) => ({ ...prev, [targetUid]: presence }));
             setFriendships((prev) =>
               prev.map((f) =>
                 f.peer?.uid === targetUid ? { ...f, peer: { ...f.peer, presence } } : f
               )
             );
             setConversations((prev) =>
+              prev.map((c) =>
+                c.peer?.uid === targetUid ? { ...c, peer: { ...c.peer, presence } } : c
+              )
+            );
+            setCalls((prev) =>
               prev.map((c) =>
                 c.peer?.uid === targetUid ? { ...c, peer: { ...c.peer, presence } } : c
               )
@@ -316,6 +325,8 @@ export default function App() {
     setActiveTab('friends');
     setActiveConversationId(null);
     setMessagesByConv({});
+    setTypingPeerUids({});
+    setPresenceByUid({});
     setFriendships([]);
     setBlocked([]);
     setConversations([]);
@@ -338,6 +349,18 @@ export default function App() {
   const pendingIncomingCount = friendships.filter(
     (f) => f.status === 'pending' && f.recipientUid === currentUser?.uid
   ).length;
+
+  const liveFriendships = friendships.map((f) =>
+    f.peer && presenceByUid[f.peer.uid]
+      ? { ...f, peer: { ...f.peer, presence: presenceByUid[f.peer.uid]! } }
+      : f
+  );
+
+  const liveConversations = conversations.map((c) =>
+    c.peer && presenceByUid[c.peer.uid]
+      ? { ...c, peer: { ...c.peer, presence: presenceByUid[c.peer.uid]! } }
+      : c
+  );
 
   return (
     <ErrorBoundary>
@@ -499,7 +522,7 @@ export default function App() {
               <FriendsView
                 lang={lang}
                 currentUser={currentUser}
-                friendships={friendships}
+                friendships={liveFriendships}
                 blocked={blocked}
                 onRefresh={() => void loadWorkspaceData()}
                 onOpenChat={(peer) => void handleOpenChatWithPeer(peer)}
@@ -511,7 +534,7 @@ export default function App() {
               <ChatsView
                 lang={lang}
                 currentUser={currentUser}
-                conversations={conversations}
+                conversations={liveConversations}
                 activeConversationId={activeConversationId}
                 messages={activeConversationId ? messagesByConv[activeConversationId] || [] : []}
                 typingPeerUids={typingPeerUids}

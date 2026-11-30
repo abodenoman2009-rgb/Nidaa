@@ -1,6 +1,6 @@
 export type Language = 'ar' | 'en';
 export type ThemeMode = 'light' | 'dark';
-export type PresenceStatus = 'online' | 'offline' | 'in_call';
+export type PresenceStatus = 'online' | 'offline' | 'in_call' | 'busy';
 export type CallAllowPolicy = 'everyone' | 'friends';
 export type CallType = 'audio' | 'video';
 export type CallStatus = 'ringing' | 'active' | 'ended' | 'rejected' | 'missed';

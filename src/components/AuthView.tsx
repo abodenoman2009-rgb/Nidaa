@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import { Globe, Lock, Mail, Moon, ShieldCheck, Sun, User, Video } from 'lucide-react';
 import { ApiError, api, setAuthToken } from '../lib/api';
-import { auth, googleAuthProvider, syncFirebaseUserToFirestore } from '../lib/firebase';
+import { auth, googleAuthProvider } from '../lib/firebase';
 import { getCopy } from '../shared/i18n';
 import type { Language, ThemeMode, UserAccount } from '../shared/types';
 import { validateUsername } from '../shared/validation';
@@ -212,7 +212,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
       const idToken = await cred.user.getIdToken();
       const res = await api.loginWithFirebase(idToken);
       setAuthToken(res.token);
-      void syncFirebaseUserToFirestore(res.user);
       onAuthenticated(res.user);
     } catch {
       setError(

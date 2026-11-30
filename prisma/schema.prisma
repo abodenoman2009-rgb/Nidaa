@@ -1,5 +1,5 @@
-// Prisma Schema for Railway PostgreSQL Deployment
-// Mirrors the relational schema managed by Nidaa's database layer.
+// Prisma Schema for PostgreSQL Deployment
+// Mirrors the full 14-table relational schema managed by Nidaa's PostgreSQL repository.
 
 generator client {
   provider = "prisma-client-js"
@@ -11,27 +11,31 @@ datasource db {
 }
 
 model User {
-  uid           String    @id
-  email         String    @unique
-  passwordHash  String?   @map("password_hash")
-  emailVerified Boolean   @default(false) @map("email_verified")
-  authProvider  String    @map("auth_provider")
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt @map("updated_at")
+  uid           String   @id
+  email         String   @unique
+  passwordHash  String?  @map("password_hash")
+  emailVerified Boolean  @default(false) @map("email_verified")
+  authProvider  String   @map("auth_provider")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
 
-  profile           UserProfile?
-  sentFriendships   Friendship[]       @relation("FriendshipRequester")
-  recvFriendships   Friendship[]       @relation("FriendshipRecipient")
-  blockedByMe       BlockedUser[]      @relation("BlockedOwner")
-  blockedTargets    BlockedUser[]      @relation("BlockedTarget")
-  sentMessages      Message[]
-  outgoingCalls     Call[]             @relation("CallCaller")
-  incomingCalls     Call[]             @relation("CallCallee")
+  profile            UserProfile?
+  verificationTokens VerificationToken[]
+  sentFriendships    Friendship[]        @relation("FriendshipRequester")
+  recvFriendships    Friendship[]        @relation("FriendshipRecipient")
+  blockedByMe        BlockedUser[]       @relation("BlockedOwner")
+  blockedTargets     BlockedUser[]       @relation("BlockedTarget")
+  conversationsA     Conversation[]      @relation("ConversationParticipantA")
+  conversationsB     Conversation[]      @relation("ConversationParticipantB")
+  sentMessages       Message[]
+  uploadedFiles      UploadedFile[]
+  outgoingCalls      Call[]              @relation("CallCaller")
+  incomingCalls      Call[]              @relation("CallCallee")
   callParticipations CallParticipant[]
-  devices           Device[]
-  pushSubscriptions PushSubscription[]
-  sessions          Session[]
-  notifications     Notification[]
+  devices            Device[]
+  pushSubscriptions  PushSubscription[]
+  sessions           Session[]
+  notifications      Notification[]
 
   @@map("users")
 }
@@ -53,6 +57,23 @@ model UserProfile {
   @@map("user_profiles")
 }
 
+model VerificationToken {
+  id        String   @id
+  uid       String
+  email     String
+  purpose   String
+  codeHash  String   @map("code_hash")
+  expiresAt DateTime @map("expires_at")
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [uid], references: [uid], onDelete: Cascade)
+
+  @@index([email, purpose, used])
+  @@index([uid])
+  @@map("verification_tokens")
+}
+
 model Friendship {
   id           String   @id
   requesterUid String   @map("requester_uid")
@@ -65,6 +86,8 @@ model Friendship {
   recipient User @relation("FriendshipRecipient", fields: [recipientUid], references: [uid], onDelete: Cascade)
 
   @@unique([requesterUid, recipientUid])
+  @@index([requesterUid])
+  @@index([recipientUid])
   @@map("friendships")
 }
 
@@ -77,6 +100,7 @@ model BlockedUser {
   blocked User @relation("BlockedTarget", fields: [blockedUid], references: [uid], onDelete: Cascade)
 
   @@id([ownerUid, blockedUid])
+  @@index([blockedUid])
   @@map("blocked_users")
 }
 
@@ -89,9 +113,14 @@ model Conversation {
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  messages Message[]
+  userA         User           @relation("ConversationParticipantA", fields: [participantA], references: [uid], onDelete: Cascade)
+  userB         User           @relation("ConversationParticipantB", fields: [participantB], references: [uid], onDelete: Cascade)
+  messages      Message[]
+  uploadedFiles UploadedFile[]
 
   @@unique([participantA, participantB])
+  @@index([participantA])
+  @@index([participantB])
   @@map("conversations")
 }
 
@@ -111,6 +140,25 @@ model Message {
 
   @@index([conversationId, createdAt])
   @@map("messages")
+}
+
+model UploadedFile {
+  id             String   @id
+  ownerUid       String   @map("owner_uid")
+  conversationId String?  @map("conversation_id")
+  isAvatar       Boolean  @default(false) @map("is_avatar")
+  originalName   String   @map("original_name")
+  mimeType       String   @map("mime_type")
+  sizeBytes      Int      @map("size_bytes")
+  diskName       String   @map("disk_name")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  owner        User          @relation(fields: [ownerUid], references: [uid], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUid])
+  @@index([conversationId])
+  @@map("uploaded_files")
 }
 
 model Call {
@@ -173,6 +221,7 @@ model PushSubscription {
 
   owner User @relation(fields: [ownerUid], references: [uid], onDelete: Cascade)
 
+  @@unique([ownerUid, endpoint])
   @@index([ownerUid])
   @@map("push_subscriptions")
 }
@@ -191,6 +240,7 @@ model Session {
   owner User @relation(fields: [ownerUid], references: [uid], onDelete: Cascade)
 
   @@index([ownerUid])
+  @@index([tokenHash])
   @@map("sessions")
 }
 

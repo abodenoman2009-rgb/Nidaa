@@ -53,7 +53,8 @@ export const translations = {
     presence: {
       online: 'متصل الآن',
       offline: 'غير متصل',
-      in_call: 'في مكالمة',
+      busy: 'مشغول',
+      in_call: 'مشغول · في مكالمة',
     },
     friends: {
       title: 'ابحث عن صديق باسم المستخدم',
@@ -218,7 +219,8 @@ export const translations = {
     presence: {
       online: 'Online',
       offline: 'Offline',
-      in_call: 'In a call',
+      busy: 'Busy',
+      in_call: 'Busy · In a call',
     },
     friends: {
       title: 'Find a friend by username',

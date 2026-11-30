@@ -8,28 +8,36 @@ Nidaa is a full-stack Progressive Web App (PWA) for 1-on-1 global video and voic
 - **Media Transport**: Server-minted `livekit-server-sdk` room JWTs + `livekit-client` (adaptive streaming, dynacast, network quality, automatic reconnection) with peer-to-peer WebRTC + STUN/TURN fallback.
 - **Authentication & Security**:
   - Argon2id password hashing (`argon2`), email verification tokens, password recovery, rate limiting, and session/device management (`logout` & `logout-all`).
-  - Google Sign-In via Firebase Authentication verified server-side with `firebase-admin` (`verifyIdToken`).
-  - Firestore rules (`firestore.rules`) & blueprint (`firebase-blueprint.json`).
-- **Database**: PostgreSQL (`pg` + `prisma/schema.prisma`) when `DATABASE_URL` is configured (Railway), with atomic local disk persistence (`.data/nidaa-db.json`) in preview environments.
+  - Optional Google Sign-In via Firebase Authentication verified server-side with `firebase-admin` (`verifyIdToken`), storing all user accounts and profiles in PostgreSQL.
+- **Database (PostgreSQL)**:
+  - Normalized 14-table relational PostgreSQL schema (`prisma/schema.prisma` & `src/db/postgres-schema.ts`) using `pg` connection pooling (`src/db/pool.ts`) and ACID transactions (`withPgTransaction`).
+  - Tables: `users`, `user_profiles`, `verification_tokens`, `friendships`, `blocked_users`, `conversations`, `messages`, `uploaded_files`, `calls`, `call_participants`, `devices`, `push_subscriptions`, `sessions`, `notifications`.
+  - When `DATABASE_URL` is unset in local preview sandboxes, the repository automatically falls back to `.data/nidaa-db.json` and auto-imports it into PostgreSQL once `DATABASE_URL` is configured.
 
 ## Local Development
 1. Install dependencies:
    ```bash
    npm install
    ```
-2. Configure environment variables (copy `.env.example` to `.env` and fill in optional credentials):
+2. Configure environment variables (copy `.env.example` to `.env` and fill in your credentials):
+   - `DATABASE_URL` (PostgreSQL connection string, e.g. `postgresql://user:pass@host:5432/nidaa`)
    - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`
    - `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`
    - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
    - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`
-   - `DATABASE_URL` (PostgreSQL connection string)
 3. Start the full-stack server on port `3000`:
    ```bash
    npm run dev
    ```
-4. Run unit tests & typecheck:
+4. Run data migration from legacy snapshots or Cloud Firestore to PostgreSQL:
    ```bash
-   npx --yes tsx --test src/shared/validation.test.ts src/server/security.test.ts
+   npm run db:migrate
+   # Or include legacy Cloud Firestore users/publicProfiles collections:
+   npx tsx scripts/migrate-firestore-to-pg.ts --from-firestore
+   ```
+5. Run unit tests & typecheck:
+   ```bash
+   npx --yes tsx --test src/shared/validation.test.ts src/server/security.test.ts src/db/postgres-schema.test.ts
    npm run lint
    ```
 

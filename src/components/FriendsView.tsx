@@ -22,6 +22,11 @@ import type {
   UserAccount,
   UserPublicProfile,
 } from '../shared/types';
+import {
+  PresenceAvatarDot,
+  getPresenceLabel,
+  getPresenceTextClass,
+} from './PresenceIndicator';
 
 interface FriendsViewProps {
   lang: Language;
@@ -135,12 +140,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     onRefresh();
   };
 
-  const presenceDotColor = (presence: UserPublicProfile['presence']) => {
-    if (presence === 'online') return 'bg-emerald-500';
-    if (presence === 'in_call') return 'bg-amber-500';
-    return 'bg-slate-400';
-  };
-
   return (
     <div className="p-4 sm:p-6 max-w-4xl mx-auto space-y-6">
       {/* Own Username Share Card */}
@@ -223,18 +222,31 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                     className="py-3 flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <img
-                        src={peer.avatarUrl}
-                        alt={peer.displayName}
-                        referrerPolicy="no-referrer"
-                        className="w-11 h-11 rounded-full object-cover shrink-0 bg-slate-200 dark:bg-slate-800"
-                      />
+                      <div className="relative shrink-0">
+                        <img
+                          src={peer.avatarUrl}
+                          alt={peer.displayName}
+                          referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-full object-cover bg-slate-200 dark:bg-slate-800"
+                        />
+                        {existing?.status === 'accepted' && (
+                          <PresenceAvatarDot status={peer.presence} lang={lang} />
+                        )}
+                      </div>
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {peer.displayName}
                         </p>
-                        <p dir="ltr" className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                          @{peer.username}
+                        <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                          {existing?.status === 'accepted' && (
+                            <>
+                              <span className={getPresenceTextClass(peer.presence)}>
+                                {getPresenceLabel(peer.presence, lang)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span dir="ltr" className="font-mono">@{peer.username}</span>
                         </p>
                       </div>
                     </div>
@@ -357,7 +369,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   key={item.id}
                   className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0" data-testid={`friend-row-${peer.uid}`}>
                     <div className="relative shrink-0">
                       <img
                         src={peer.avatarUrl}
@@ -365,19 +377,16 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         referrerPolicy="no-referrer"
                         className="w-11 h-11 rounded-full object-cover bg-slate-200 dark:bg-slate-800"
                       />
-                      <span
-                        title={t.presence[peer.presence]}
-                        className={`absolute bottom-0 end-0 w-3 h-3 rounded-full ring-2 ring-white dark:ring-slate-900 ${presenceDotColor(
-                          peer.presence
-                        )}`}
-                      />
+                      <PresenceAvatarDot status={peer.presence} lang={lang} />
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {peer.displayName}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                        <span>{t.presence[peer.presence]}</span>
+                        <span className={getPresenceTextClass(peer.presence)}>
+                          {getPresenceLabel(peer.presence, lang)}
+                        </span>
                         <span aria-hidden="true">·</span>
                         <span dir="ltr" className="font-mono">@{peer.username}</span>
                       </p>

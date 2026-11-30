@@ -19,6 +19,11 @@ import type {
   UserAccount,
   UserPublicProfile,
 } from '../shared/types';
+import {
+  PresenceAvatarDot,
+  getPresenceLabel,
+  getPresenceTextClass,
+} from './PresenceIndicator';
 
 interface ChatsViewProps {
   lang: Language;
@@ -139,6 +144,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 <button
                   key={conv.id}
                   type="button"
+                  data-testid={`chat-row-${peer?.uid || conv.id}`}
                   onClick={() => onSelectConversation(conv.id)}
                   className={`w-full min-h-[68px] px-4 py-3 flex items-center gap-3 text-start transition-colors ${
                     selected
@@ -153,9 +159,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                       referrerPolicy="no-referrer"
                       className="w-11 h-11 rounded-full object-cover bg-slate-200 dark:bg-slate-800"
                     />
-                    {peer?.presence === 'online' && (
-                      <span className="absolute bottom-0 end-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
-                    )}
+                    {peer && <PresenceAvatarDot status={peer.presence} lang={lang} />}
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
@@ -166,9 +170,23 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                         {formatTime(conv.lastMessageAt)}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                      {conv.lastMessageText || (peer ? `@${peer.username}` : '')}
-                    </p>
+                    <div className="flex items-center gap-1.5 text-xs mt-0.5 min-w-0">
+                      {peer && (
+                        <>
+                          <span className={`shrink-0 ${getPresenceTextClass(peer.presence)}`}>
+                            {getPresenceLabel(peer.presence, lang)}
+                          </span>
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600 shrink-0">
+                            ·
+                          </span>
+                        </>
+                      )}
+                      <span className="text-slate-500 dark:text-slate-400 truncate">
+                        {peer && typingPeerUids[peer.uid]
+                          ? '...'
+                          : conv.lastMessageText || (peer ? `@${peer.username}` : '')}
+                      </span>
+                    </div>
                   </div>
                 </button>
               );
@@ -204,20 +222,31 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     <ArrowLeft className="w-5 h-5" />
                   )}
                 </button>
-                <img
-                  src={activePeer.avatarUrl}
-                  alt={activePeer.displayName}
-                  referrerPolicy="no-referrer"
-                  className="w-10 h-10 rounded-full object-cover shrink-0"
-                />
+                <div className="relative shrink-0">
+                  <img
+                    src={activePeer.avatarUrl}
+                    alt={activePeer.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-10 h-10 rounded-full object-cover"
+                  />
+                  <PresenceAvatarDot status={activePeer.presence} lang={lang} />
+                </div>
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                     {activePeer.displayName}
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {typingPeerUids[activePeer.uid]
-                      ? '...'
-                      : `${t.presence[activePeer.presence]} · @${activePeer.username}`}
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
+                    {typingPeerUids[activePeer.uid] ? (
+                      <span>...</span>
+                    ) : (
+                      <>
+                        <span className={getPresenceTextClass(activePeer.presence)}>
+                          {getPresenceLabel(activePeer.presence, lang)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span dir="ltr" className="font-mono">@{activePeer.username}</span>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
