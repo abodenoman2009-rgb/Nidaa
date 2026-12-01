@@ -447,7 +447,7 @@ async function startServer() {
         email,
         smtpConfigured: mailResult.deliveredViaSmtp,
         previewVerificationCode:
-          !mailResult.deliveredViaSmtp && process.env.NODE_ENV !== 'production'
+          !mailResult.deliveredViaSmtp
             ? verificationCode
             : undefined,
       });
@@ -500,7 +500,7 @@ async function startServer() {
         ok: true,
         smtpConfigured: mailResult.deliveredViaSmtp,
         previewVerificationCode:
-          !mailResult.deliveredViaSmtp && process.env.NODE_ENV !== 'production'
+          !mailResult.deliveredViaSmtp
             ? verificationCode
             : undefined,
       });
