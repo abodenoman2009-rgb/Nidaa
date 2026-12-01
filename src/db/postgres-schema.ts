@@ -479,6 +479,10 @@ export async function ensurePostgresSchema(pool: Pool): Promise<void> {
     const client = await pool.connect();
     try {
       await client.query(POSTGRES_SCHEMA_SQL);
+      // Email verification was removed: legacy password accounts must be able to sign in.
+      await client.query(
+        "UPDATE users SET email_verified = TRUE WHERE auth_provider = 'password' AND email_verified = FALSE"
+      );
 
       const userCountRes = await client.query<{ cnt: string }>(
         'SELECT COUNT(*)::text AS cnt FROM users'

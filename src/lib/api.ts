@@ -62,40 +62,15 @@ export const api = {
 
   register: (body: {
     fullName: string;
-    username: string;
     email: string;
     password: string;
-    confirmPassword: string;
   }) =>
-    request<{
-      requiresVerification: boolean;
-      email: string;
-      smtpConfigured: boolean;
-      previewVerificationCode?: string;
-    }>('/api/auth/register', { method: 'POST', body: JSON.stringify(body) }),
-
-  resendVerification: (email: string) =>
-    request<{ ok: boolean; smtpConfigured: boolean; previewVerificationCode?: string }>(
-      '/api/auth/resend-verification',
-      { method: 'POST', body: JSON.stringify({ email }) }
-    ),
-
-  verifyEmail: (body: { email: string; code: string }) =>
-    request<{ token: string; user: UserAccount }>('/api/auth/verify-email', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    request<{ token: string; user: UserAccount }>('/api/auth/register', { method: 'POST', body: JSON.stringify(body) }),
 
   login: (body: { email: string; password: string }) =>
     request<{ token: string; user: UserAccount }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(body),
-    }),
-
-  loginWithFirebase: (idToken: string) =>
-    request<{ token: string; user: UserAccount }>('/api/auth/firebase', {
-      method: 'POST',
-      body: JSON.stringify({ idToken }),
     }),
 
   forgotPassword: (email: string) =>

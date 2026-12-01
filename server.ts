@@ -6,15 +6,13 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { WebSocket, WebSocketServer } from 'ws';
-import { getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 import { closePgPool } from './src/db/pool.ts';
 import {
   isValidEmail,
   isValidSafeId,
   isValidUsername,
   normalizeEmail,
+  deriveFallbackUsername,
   normalizeUsername,
   validateDisplayName,
   validatePasswordStrength,
@@ -40,10 +38,6 @@ import {
 } from './src/server/livekit.ts';
 import { getVapidPublicKey, sendWebPushNotification } from './src/server/push.ts';
 import { isSmtpConfigured, sendAccountEmail } from './src/server/email.ts';
-
-if (!getApps().length && firebaseConfig?.projectId) {
-  initializeApp({ projectId: firebaseConfig.projectId });
-}
 
 const PORT = process.env.NODE_ENV === 'production' ? Number(process.env.PORT || 3000) : 3000;
 const SESSION_COOKIE_NAME = 'nidaa_session';
@@ -375,25 +369,15 @@ async function startServer() {
       }
 
       const fullName = validateDisplayName(String(req.body?.fullName || ''));
-      const username = validateUsername(String(req.body?.username || ''));
       const email = normalizeEmail(String(req.body?.email || ''));
       const password = String(req.body?.password || '');
-      const confirmPassword = String(req.body?.confirmPassword || '');
 
       if (!fullName) {
         res.status(400).json({ error: 'INVALID_FULL_NAME' });
         return;
       }
-      if (!username) {
-        res.status(400).json({ error: 'INVALID_USERNAME' });
-        return;
-      }
       if (!isValidEmail(email)) {
         res.status(400).json({ error: 'INVALID_EMAIL' });
-        return;
-      }
-      if (password !== confirmPassword) {
-        res.status(400).json({ error: 'PASSWORD_MISMATCH' });
         return;
       }
       const strength = validatePasswordStrength(password);
@@ -407,16 +391,25 @@ async function startServer() {
         res.status(409).json({ error: 'EMAIL_ALREADY_EXISTS' });
         return;
       }
-      const usernameAvailable = await dbStore.checkUsernameAvailability(username, null);
-      if (!usernameAvailable) {
-        res.status(409).json({ error: 'USERNAME_ALREADY_EXISTS' });
-        return;
+
+      // A username is generated from the email; users can change it later in settings.
+      const requested = validateUsername(String(req.body?.username || ''));
+      const seed = email.split('@')[0] || 'user';
+      let username = requested || deriveFallbackUsername(seed);
+      for (let n = 1; !(await dbStore.checkUsernameAvailability(username, null)); n += 1) {
+        if (requested) {
+          res.status(409).json({ error: 'USERNAME_ALREADY_EXISTS' });
+          return;
+        }
+        username = deriveFallbackUsername(seed, `_${crypto.randomInt(100, 99999)}`);
+        if (n > 20) {
+          res.status(500).json({ error: 'INTERNAL_ERROR' });
+          return;
+        }
       }
 
       const passwordHash = await hashPassword(password);
       const uid = `u_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
-      const verificationCode = generateNumericCode(6);
-      const codeHash = hashToken(`${email}:${verificationCode}`);
       const now = new Date().toISOString();
       const avatarUrl = DEFAULT_AVATARS[crypto.randomInt(0, DEFAULT_AVATARS.length)]!;
 
@@ -427,121 +420,21 @@ async function startServer() {
         displayName: fullName,
         passwordHash,
         avatarUrl,
-        tokenId: `vt_${crypto.randomUUID()}`,
-        codeHash,
-        expiresAt: new Date(Date.now() + 1000 * 60 * 30).toISOString(),
         now,
       });
 
-      const mailResult = await sendAccountEmail({
-        to: email,
-        subject: 'Nidaa — Verify your email address',
-        text: `Your Nidaa verification code is: ${verificationCode}`,
-        html: `<p>Your Nidaa verification code is: <strong>${verificationCode}</strong></p>`,
-      });
-
+      const found = await dbStore.findUserForLogin(email);
+      if (!found) {
+        res.status(500).json({ error: 'INTERNAL_ERROR' });
+        return;
+      }
+      const { rawToken } = await createSessionForUser(uid, req);
+      setSessionCookie(res, rawToken);
       logSecurityEvent('auth_register', { uid, emailDomain: email.split('@')[1] });
 
       res.status(201).json({
-        requiresVerification: true,
-        email,
-        smtpConfigured: mailResult.deliveredViaSmtp,
-        previewVerificationCode:
-          !mailResult.deliveredViaSmtp
-            ? verificationCode
-            : undefined,
-      });
-    } catch (err) {
-      respondUnexpectedError(res, err);
-    }
-  });
-
-  app.post('/api/auth/resend-verification', async (req, res) => {
-    try {
-      const ip = getClientIp(req);
-      const rate = authLimiter.consume(`resend:${ip}`);
-      if (!rate.allowed) {
-        res.status(429).json({ error: 'RATE_LIMITED', retryAfterSeconds: rate.retryAfterSeconds });
-        return;
-      }
-
-      const email = normalizeEmail(String(req.body?.email || ''));
-      if (!isValidEmail(email)) {
-        res.status(400).json({ error: 'INVALID_EMAIL' });
-        return;
-      }
-
-      const verificationCode = generateNumericCode(6);
-      const codeHash = hashToken(`${email}:${verificationCode}`);
-      const now = new Date().toISOString();
-
-      const found = await dbStore.issueVerificationToken({
-        email,
-        purpose: 'verify_email',
-        onlyUnverified: true,
-        codeHash,
-        expiresAt: new Date(Date.now() + 1000 * 60 * 30).toISOString(),
-        now,
-      });
-
-      if (!found) {
-        res.json({ ok: true, smtpConfigured: isSmtpConfigured() });
-        return;
-      }
-
-      const mailResult = await sendAccountEmail({
-        to: email,
-        subject: 'Nidaa — New verification code',
-        text: `Your Nidaa verification code is: ${verificationCode}`,
-        html: `<p>Your Nidaa verification code is: <strong>${verificationCode}</strong></p>`,
-      });
-
-      res.json({
-        ok: true,
-        smtpConfigured: mailResult.deliveredViaSmtp,
-        previewVerificationCode:
-          !mailResult.deliveredViaSmtp
-            ? verificationCode
-            : undefined,
-      });
-    } catch (err) {
-      respondUnexpectedError(res, err);
-    }
-  });
-
-  app.post('/api/auth/verify-email', async (req, res) => {
-    try {
-      const ip = getClientIp(req);
-      const rate = authLimiter.consume(`verify:${ip}`);
-      if (!rate.allowed) {
-        res.status(429).json({ error: 'RATE_LIMITED', retryAfterSeconds: rate.retryAfterSeconds });
-        return;
-      }
-
-      const email = normalizeEmail(String(req.body?.email || ''));
-      const code = String(req.body?.code || '').trim();
-      if (!isValidEmail(email) || !code) {
-        res.status(400).json({ error: 'INVALID_VERIFICATION_INPUT' });
-        return;
-      }
-
-      const expectedHash = hashToken(`${email}:${code}`);
-      const now = new Date().toISOString();
-      const verifiedAccount = await dbStore.verifyEmailCode(email, expectedHash, now);
-
-      if (!verifiedAccount) {
-        logSecurityEvent('auth_verify_failed', { emailDomain: email.split('@')[1] });
-        res.status(400).json({ error: 'INVALID_OR_EXPIRED_CODE' });
-        return;
-      }
-
-      const { rawToken } = await createSessionForUser(verifiedAccount.uid, req);
-      setSessionCookie(res, rawToken);
-      logSecurityEvent('auth_email_verified', { uid: verifiedAccount.uid });
-
-      res.json({
         token: rawToken,
-        user: verifiedAccount,
+        user: dbStore.toUserAccount(found.user, found.profile),
       });
     } catch (err) {
       respondUnexpectedError(res, err);
@@ -584,11 +477,6 @@ async function startServer() {
         return;
       }
 
-      if (!found.user.emailVerified) {
-        res.status(403).json({ error: 'EMAIL_NOT_VERIFIED', email: found.user.email });
-        return;
-      }
-
       const { rawToken } = await createSessionForUser(found.user.uid, req);
       setSessionCookie(res, rawToken);
       logSecurityEvent('auth_login_success', { uid: found.user.uid });
@@ -602,51 +490,144 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/firebase', async (req, res) => {
+  // --- Google OAuth 2.0 (authorization code flow, server-side) ---
+  const googleConfigured = () =>
+    Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim());
+  const googleCallbackUrl = (req: Request): string => {
+    const explicit = process.env.GOOGLE_CALLBACK_URL?.trim();
+    if (explicit) return explicit;
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0]!.trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host).split(',')[0]!.trim();
+    return `${proto}://${host}/api/auth/google/callback`;
+  };
+  const GOOGLE_STATE_COOKIE = 'nidaa_oauth_state';
+  const googleFail = (res: Response, code: string): void => {
+    res.setHeader(
+      'Set-Cookie',
+      `${GOOGLE_STATE_COOKIE}=; Path=/; HttpOnly; Max-Age=0; SameSite=Lax; Secure`
+    );
+    res.redirect(`/?auth_error=${encodeURIComponent(code)}`);
+  };
+
+  app.get('/api/auth/google', (req, res) => {
+    if (!googleConfigured()) {
+      googleFail(res, 'GOOGLE_NOT_CONFIGURED');
+      return;
+    }
+    const state = crypto.randomBytes(24).toString('hex');
+    const params = new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID!.trim(),
+      redirect_uri: googleCallbackUrl(req),
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+    });
+    res.setHeader(
+      'Set-Cookie',
+      `${GOOGLE_STATE_COOKIE}=${state}; Path=/; HttpOnly; Max-Age=600; SameSite=Lax; Secure`
+    );
+    res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+  });
+
+  app.get('/api/auth/google/callback', async (req, res) => {
     const ip = getClientIp(req);
-    const rate = authLimiter.consume(`fb:${ip}`);
-    if (!rate.allowed) {
-      res.status(429).json({ error: 'RATE_LIMITED', retryAfterSeconds: rate.retryAfterSeconds });
-      return;
-    }
-
-    const idToken = String(req.body?.idToken || '').trim();
-    if (!idToken) {
-      res.status(400).json({ error: 'MISSING_ID_TOKEN' });
-      return;
-    }
-
     try {
-      const decoded = await getAuth().verifyIdToken(idToken);
-      const email = normalizeEmail(decoded.email || '');
-      if (!email || !decoded.email_verified) {
-        res.status(403).json({ error: 'EMAIL_NOT_VERIFIED' });
+      const rate = authLimiter.consume(`google:${ip}`);
+      if (!rate.allowed) {
+        googleFail(res, 'RATE_LIMITED');
+        return;
+      }
+      if (!googleConfigured()) {
+        googleFail(res, 'GOOGLE_NOT_CONFIGURED');
+        return;
+      }
+      const code = String(req.query.code || '');
+      const state = String(req.query.state || '');
+      const cookieState = parseCookies(req.headers.cookie)[GOOGLE_STATE_COOKIE];
+      if (req.query.error || !code || !state || !cookieState || state !== cookieState) {
+        logSecurityEvent('auth_google_invalid', { ip, reason: String(req.query.error || 'state') });
+        googleFail(res, 'GOOGLE_FAILED');
         return;
       }
 
-      const now = new Date().toISOString();
-      const displayName =
-        validateDisplayName(String(decoded.name || email.split('@')[0] || 'User')) || 'Nidaa User';
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: process.env.GOOGLE_CLIENT_ID!.trim(),
+          client_secret: process.env.GOOGLE_CLIENT_SECRET!.trim(),
+          redirect_uri: googleCallbackUrl(req),
+          grant_type: 'authorization_code',
+        }),
+      });
+      if (!tokenRes.ok) {
+        console.error('Google token exchange failed:', tokenRes.status);
+        googleFail(res, 'GOOGLE_FAILED');
+        return;
+      }
+      const tokenJson = (await tokenRes.json()) as { id_token?: string; access_token?: string };
+      // The id_token came straight from Google over TLS in exchange for our client secret.
+      const payloadPart = tokenJson.id_token?.split('.')[1];
+      if (!payloadPart) {
+        googleFail(res, 'GOOGLE_FAILED');
+        return;
+      }
+      const claims = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8')) as {
+        iss?: string;
+        aud?: string;
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+        picture?: string;
+        exp?: number;
+      };
+      const issOk = claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com';
+      if (
+        !issOk ||
+        claims.aud !== process.env.GOOGLE_CLIENT_ID!.trim() ||
+        !claims.sub ||
+        !claims.exp ||
+        claims.exp * 1000 < Date.now()
+      ) {
+        googleFail(res, 'GOOGLE_FAILED');
+        return;
+      }
+      const email = normalizeEmail(claims.email || '');
+      if (!isValidEmail(email) || claims.email_verified !== true) {
+        googleFail(res, 'GOOGLE_EMAIL_UNVERIFIED');
+        return;
+      }
 
+      // Never merge into a password account: its email was never proven to belong to its owner.
+      const existing = await dbStore.findUserForLogin(email);
+      if (existing && existing.user.authProvider !== 'google') {
+        logSecurityEvent('auth_google_conflict', { ip, uid: existing.user.uid });
+        googleFail(res, 'EMAIL_USES_PASSWORD');
+        return;
+      }
+
+      const displayName =
+        validateDisplayName(String(claims.name || email.split('@')[0] || 'User')) || 'Nidaa User';
       const account = await dbStore.findOrCreateGoogleUser({
-        uid: decoded.uid,
+        uid: `g_${claims.sub}`,
         email,
         displayName,
-        avatarUrl: decoded.picture || DEFAULT_AVATARS[0]!,
-        now,
+        avatarUrl: claims.picture || DEFAULT_AVATARS[0]!,
+        now: new Date().toISOString(),
       });
-
       const { rawToken } = await createSessionForUser(account.uid, req);
+      res.setHeader('Set-Cookie', [
+        `${GOOGLE_STATE_COOKIE}=; Path=/; HttpOnly; Max-Age=0; SameSite=Lax; Secure`,
+      ]);
       setSessionCookie(res, rawToken);
-      logSecurityEvent('auth_firebase_login', { uid: account.uid });
-
-      res.json({
-        token: rawToken,
-        user: account,
-      });
-    } catch {
-      logSecurityEvent('auth_firebase_invalid', { ip });
-      res.status(401).json({ error: 'INVALID_FIREBASE_TOKEN' });
+      logSecurityEvent('auth_google_login', { uid: account.uid });
+      res.redirect('/');
+    } catch (err) {
+      console.error('Google callback error:', err instanceof Error ? err.message : err);
+      googleFail(res, 'GOOGLE_FAILED');
     }
   });
 

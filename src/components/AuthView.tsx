@@ -1,14 +1,11 @@
-import React, { useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
+import React, { useEffect, useState } from 'react';
 import { Globe, Lock, Mail, Moon, ShieldCheck, Sun, User, Video } from 'lucide-react';
 import { ApiError, api, setAuthToken } from '../lib/api';
-import { auth, googleAuthProvider } from '../lib/firebase';
 import { getCopy } from '../shared/i18n';
 import type { Language, ThemeMode, UserAccount } from '../shared/types';
-import { validateUsername } from '../shared/validation';
 import { PWAInstallButton } from './PWAInstallButton';
 
-type AuthMode = 'login' | 'register' | 'verify' | 'forgot' | 'reset';
+type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
 
 interface AuthViewProps {
   lang: Language;
@@ -28,13 +25,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const t = getCopy(lang);
   const [mode, setMode] = useState<AuthMode>('login');
   const [fullName, setFullName] = useState('');
-  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [code, setCode] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [previewHintCode, setPreviewHintCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,30 +38,25 @@ export const AuthView: React.FC<AuthViewProps> = ({
           return lang === 'ar'
             ? 'البريد الإلكتروني أو كلمة المرور غير صحيحة. إذا لم يكن لديك حساب بعد، اضغط على «إنشاء الحساب» أدناه.'
             : 'Invalid email or password. If you do not have an account yet, click Create account below.';
-        case 'INVALID_USERNAME':
-          return lang === 'ar'
-            ? 'اسم المستخدم غير صالح. استخدم 3 إلى 24 حرفاً إنجليزياً أو أرقاماً أو شرطة سفلية (_) فقط.'
-            : 'Invalid username. Use 3–24 English letters, numbers, or underscores only.';
-        case 'USERNAME_ALREADY_EXISTS':
-          return lang === 'ar'
-            ? 'اسم المستخدم هذا محجوز بالفعل، يرجى اختيار اسم مستخدم آخر.'
-            : 'This username is already taken. Please choose another one.';
         case 'EMAIL_ALREADY_EXISTS':
           return lang === 'ar'
             ? 'هذا البريد الإلكتروني مسجل مسبقاً.'
             : 'An account with this email already exists.';
-        case 'EMAIL_NOT_VERIFIED':
+        case 'EMAIL_USES_PASSWORD':
           return lang === 'ar'
-            ? 'يرجى تأكيد بريدك الإلكتروني أولاً قبل تسجيل الدخول.'
-            : 'Please verify your email address before signing in.';
-        case 'PASSWORD_MISMATCH':
-          return t.auth.passwordMismatch;
+            ? 'هذا البريد مسجل بكلمة مرور. سجّل الدخول بالبريد وكلمة المرور.'
+            : 'This email is registered with a password. Sign in with email and password.';
+        case 'GOOGLE_NOT_CONFIGURED':
+          return lang === 'ar'
+            ? 'تسجيل الدخول عبر Google غير مُفعّل على الخادم بعد.'
+            : 'Google Sign-In is not configured on the server yet.';
+        case 'GOOGLE_EMAIL_UNVERIFIED':
+        case 'GOOGLE_FAILED':
+          return lang === 'ar'
+            ? 'تعذر إكمال تسجيل الدخول عبر Google.'
+            : 'Could not complete Google Sign-In.';
         case 'WEAK_PASSWORD':
           return t.auth.passwordHint;
-        case 'INVALID_OR_EXPIRED_CODE':
-          return lang === 'ar'
-            ? 'رمز التحقق غير صحيح أو منتهي الصلاحية.'
-            : 'Verification code is invalid or expired.';
         case 'RATE_LIMITED':
           return lang === 'ar'
             ? 'محاولات كثيرة جداً. يرجى الانتظار قليلاً ثم المحاولة.'
@@ -91,9 +78,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
       setAuthToken(res.token);
       onAuthenticated(res.user);
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
-        setMode('verify');
-      }
       setError(mapApiError(err));
     } finally {
       setBusy(false);
@@ -104,43 +88,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
     e.preventDefault();
     setError(null);
     setInfoMessage(null);
-    const validUsername = validateUsername(username);
-    if (!validUsername) {
-      setError(
-        lang === 'ar'
-          ? 'اسم المستخدم غير صالح. استخدم 3 إلى 24 حرفاً إنجليزياً أو أرقاماً أو شرطة سفلية (_) فقط.'
-          : 'Invalid username. Use 3–24 English letters, numbers, or underscores only.'
-      );
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError(t.auth.passwordMismatch);
-      return;
-    }
     setBusy(true);
     try {
-      const res = await api.register({
-        fullName,
-        username: validUsername,
-        email,
-        password,
-        confirmPassword,
-      });
-      setPreviewHintCode(res.previewVerificationCode || null);
-      setMode('verify');
-    } catch (err) {
-      setError(mapApiError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await api.verifyEmail({ email, code });
+      const res = await api.register({ fullName, email, password });
       setAuthToken(res.token);
       onAuthenticated(res.user);
     } catch (err) {
@@ -150,78 +100,20 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
   };
 
-  const handleResendCode = async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await api.resendVerification(email);
-      setPreviewHintCode(res.previewVerificationCode || null);
-      setInfoMessage(
-        lang === 'ar' ? 'تم إرسال رمز تحقق جديد.' : 'A new verification code has been issued.'
-      );
-    } catch (err) {
-      setError(mapApiError(err));
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('auth_error');
+    if (code) {
+      setError(mapApiError(new ApiError(400, code)));
+      window.history.replaceState(null, '', window.location.pathname);
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const handleForgot = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleLogin = () => {
     setError(null);
     setBusy(true);
-    try {
-      const res = await api.forgotPassword(email);
-      setPreviewHintCode(res.previewResetCode || null);
-      setMode('reset');
-    } catch (err) {
-      setError(mapApiError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setBusy(true);
-    try {
-      await api.resetPassword({ email, code, newPassword });
-      setPreviewHintCode(null);
-      setCode('');
-      setNewPassword('');
-      setPassword('');
-      setInfoMessage(
-        lang === 'ar'
-          ? 'تم تحديث كلمة المرور بنجاح. يمكنك تسجيل الدخول الآن.'
-          : 'Password updated. You can sign in now.'
-      );
-      setMode('login');
-    } catch (err) {
-      setError(mapApiError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleGoogleLogin = async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      const cred = await signInWithPopup(auth, googleAuthProvider);
-      const idToken = await cred.user.getIdToken();
-      const res = await api.loginWithFirebase(idToken);
-      setAuthToken(res.token);
-      onAuthenticated(res.user);
-    } catch {
-      setError(
-        lang === 'ar'
-          ? 'تعذر إكمال تسجيل الدخول عبر Google.'
-          : 'Could not complete Google Sign-In.'
-      );
-    } finally {
-      setBusy(false);
-    }
+    window.location.href = '/api/auth/google';
   };
 
   return (
@@ -297,16 +189,10 @@ export const AuthView: React.FC<AuthViewProps> = ({
               <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {mode === 'login' && t.auth.signInTitle}
                 {mode === 'register' && t.auth.registerTitle}
-                {mode === 'verify' && t.auth.verifyTitle}
-                {mode === 'forgot' && t.auth.forgotTitle}
-                {mode === 'reset' && t.auth.resetTitle}
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 {mode === 'login' && t.auth.signInSubtitle}
                 {mode === 'register' && t.auth.registerSubtitle}
-                {mode === 'verify' && t.auth.verifySubtitle}
-                {mode === 'forgot' && t.auth.forgotSubtitle}
-                {mode === 'reset' && t.auth.resetSubtitle}
               </p>
             </div>
 
@@ -325,17 +211,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 className="rounded-xl border border-teal-200 dark:border-teal-900/60 bg-teal-50 dark:bg-teal-950/50 px-4 py-3 text-sm text-teal-800 dark:text-teal-200"
               >
                 {infoMessage}
-              </div>
-            )}
-
-            {previewHintCode && (mode === 'verify' || mode === 'reset') && (
-              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                <p>
-                  {mode === 'verify' ? t.auth.previewCodeNotice : t.auth.previewResetNotice}
-                </p>
-                <p className="font-mono text-base font-bold tracking-widest tabular-nums">
-                  {previewHintCode}
-                </p>
               </div>
             )}
 
@@ -370,16 +245,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     >
                       {t.auth.password}
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setError(null);
-                        setMode('forgot');
-                      }}
-                      className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
-                    >
-                      {t.auth.forgotLink}
-                    </button>
                   </div>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute top-3.5 start-3.5 pointer-events-none" />
@@ -412,7 +277,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleGoogleLogin()}
+                  onClick={handleGoogleLogin}
                   className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-medium transition-colors"
                 >
                   {t.auth.googleBtn}
@@ -458,38 +323,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
                 <div className="space-y-1.5">
                   <label
-                    htmlFor="reg-username"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                  >
-                    {t.auth.username}
-                  </label>
-                  <div className="relative" dir="ltr">
-                    <span className="absolute top-3 start-3.5 text-sm font-mono text-slate-400 pointer-events-none">
-                      @
-                    </span>
-                    <input
-                      id="reg-username"
-                      type="text"
-                      required
-                      minLength={3}
-                      maxLength={24}
-                      autoComplete="username"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder={t.auth.usernamePlaceholder}
-                      className="w-full min-h-[44px] ps-8 pe-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                    />
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {t.auth.usernameHint}
-                  </p>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label
                     htmlFor="reg-email"
                     className="block text-xs font-medium text-slate-700 dark:text-slate-300"
                   >
@@ -526,24 +359,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   </p>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="reg-confirm"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                  >
-                    {t.auth.confirmPassword}
-                  </label>
-                  <input
-                    id="reg-confirm"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
-
                 <button
                   type="submit"
                   disabled={busy}
@@ -565,137 +380,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     {t.auth.signInBtn}
                   </button>
                 </p>
-              </form>
-            )}
-
-            {mode === 'verify' && (
-              <form onSubmit={handleVerify} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="verify-code"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                  >
-                    {t.auth.verificationCode}
-                  </label>
-                  <input
-                    id="verify-code"
-                    type="text"
-                    required
-                    inputMode="numeric"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="123456"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono text-center text-lg tracking-widest tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full min-h-[44px] rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
-                >
-                  {busy ? t.common.loading : t.auth.verifyBtn}
-                </button>
-
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <button
-                    type="button"
-                    onClick={() => void handleResendCode()}
-                    className="text-teal-700 dark:text-teal-400 font-medium hover:underline"
-                  >
-                    {t.auth.resendCodeBtn}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setError(null);
-                      setMode('login');
-                    }}
-                    className="text-slate-600 dark:text-slate-400 hover:underline"
-                  >
-                    {t.auth.backToSignIn}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {mode === 'forgot' && (
-              <form onSubmit={handleForgot} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="forgot-email"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                  >
-                    {t.auth.email}
-                  </label>
-                  <input
-                    id="forgot-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full min-h-[44px] rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold"
-                >
-                  {busy ? t.common.loading : t.auth.sendResetBtn}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('login')}
-                  className="w-full text-xs text-slate-600 dark:text-slate-400 hover:underline"
-                >
-                  {t.auth.backToSignIn}
-                </button>
-              </form>
-            )}
-
-            {mode === 'reset' && (
-              <form onSubmit={handleReset} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="reset-code"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                  >
-                    {t.auth.verificationCode}
-                  </label>
-                  <input
-                    id="reset-code"
-                    type="text"
-                    required
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="reset-new-password"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                  >
-                    {t.auth.newPassword}
-                  </label>
-                  <input
-                    id="reset-new-password"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full min-h-[44px] rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold"
-                >
-                  {busy ? t.common.loading : t.auth.resetBtn}
-                </button>
               </form>
             )}
           </div>
