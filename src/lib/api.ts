@@ -15,9 +15,16 @@ import type {
 } from '../shared/types';
 
 let inMemoryToken: string | null = null;
+let lastAuthenticatedSession: {
+  authenticated: true;
+  user: UserAccount;
+  sessions: SessionSummary[];
+  devices: DeviceRecord[];
+} | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryToken = token;
+  if (!token) lastAuthenticatedSession = null;
 }
 
 export function getAuthToken(): string | null {
@@ -31,6 +38,7 @@ export class ApiError extends Error {
     public readonly payload?: Record<string, unknown>
   ) {
     super(code);
+    this.name = 'ApiError';
   }
 }
 
@@ -44,34 +52,57 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(path, {
-    ...init,
-    credentials: 'include',
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...init,
+      credentials: 'include',
+      headers,
+    });
+  } catch {
+    throw new ApiError(0, 'API_UNAVAILABLE');
+  }
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    throw new ApiError(res.status, String(data.error || 'REQUEST_FAILED'), data);
+    const code = String(data.error || (res.status >= 500 ? 'INTERNAL_SERVER_ERROR' : 'REQUEST_FAILED'));
+    throw new ApiError(res.status, code, data);
   }
   return data as T;
+}
+
+async function optionalWorkspaceRequest<T>(path: string, fallback: T): Promise<T> {
+  try {
+    return await request<T>(path);
+  } catch (error) {
+    // A revoked/expired credential is an auth failure, not an optional data failure.
+    if (error instanceof ApiError && error.status === 401) throw error;
+    return fallback;
+  }
+}
+
+async function authenticate(path: '/api/auth/login' | '/api/auth/register', body: unknown) {
+  const result = await request<{ token: string; user: UserAccount }>(path, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  setAuthToken(result.token);
+  lastAuthenticatedSession = {
+    authenticated: true,
+    user: result.user,
+    sessions: [],
+    devices: [],
+  };
+  return result;
 }
 
 export const api = {
   health: () => request<{ ok: boolean; capabilities: ServerCapabilities }>('/api/health'),
 
-  register: (body: {
-    fullName: string;
-    email: string;
-    password: string;
-  }) =>
-    request<{ token: string; user: UserAccount }>('/api/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  register: (body: { fullName: string; email: string; password: string }) =>
+    authenticate('/api/auth/register', body),
 
-  login: (body: { email: string; password: string }) =>
-    request<{ token: string; user: UserAccount }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+  login: (body: { email: string; password: string }) => authenticate('/api/auth/login', body),
 
   forgotPassword: (email: string) =>
     request<{ ok: boolean; smtpConfigured: boolean; previewResetCode?: string }>(
@@ -88,16 +119,30 @@ export const api = {
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   logoutAll: () => request<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' }),
 
-  getSession: () =>
-    request<
-      | { authenticated: false }
-      | {
-          authenticated: true;
-          user: UserAccount;
-          sessions: SessionSummary[];
-          devices: DeviceRecord[];
-        }
-    >('/api/auth/session'),
+  getSession: async () => {
+    try {
+      const session = await request<
+        | { authenticated: false }
+        | {
+            authenticated: true;
+            user: UserAccount;
+            sessions: SessionSummary[];
+            devices: DeviceRecord[];
+          }
+      >('/api/auth/session');
+      if (session.authenticated) {
+        lastAuthenticatedSession = session;
+      } else {
+        setAuthToken(null);
+      }
+      return session;
+    } catch (error) {
+      // Login/register already returned a valid account and token. Keep it during a transient
+      // session refresh outage; an explicit unauthenticated response still clears the token.
+      if (inMemoryToken && lastAuthenticatedSession) return lastAuthenticatedSession;
+      throw error;
+    }
+  },
 
   me: () =>
     request<{
@@ -117,11 +162,7 @@ export const api = {
     avatarUrl?: string;
     allowCallsFrom?: 'everyone' | 'friends';
     showOnlineStatus?: boolean;
-  }) =>
-    request<{ user: UserAccount }>('/api/profile', {
-      method: 'PATCH',
-      body: JSON.stringify(body),
-    }),
+  }) => request<{ user: UserAccount }>('/api/profile', { method: 'PATCH', body: JSON.stringify(body) }),
 
   checkUsername: (username: string) =>
     request<{ valid: boolean; available: boolean; normalized?: string }>(
@@ -134,7 +175,10 @@ export const api = {
     ),
 
   getFriends: () =>
-    request<{ friendships: FriendshipRecord[]; blocked: BlockedUserRecord[] }>('/api/friends'),
+    optionalWorkspaceRequest<{ friendships: FriendshipRecord[]; blocked: BlockedUserRecord[] }>(
+      '/api/friends',
+      { friendships: [], blocked: [] }
+    ),
 
   sendFriendRequest: (payload: { username?: string; targetUid?: string }) =>
     request<{ friendship: FriendshipRecord }>('/api/friends/request', {
@@ -149,22 +193,18 @@ export const api = {
     }),
 
   removeFriend: (friendUid: string) =>
-    request<{ ok: boolean }>(`/api/friends/${encodeURIComponent(friendUid)}`, {
-      method: 'DELETE',
-    }),
+    request<{ ok: boolean }>(`/api/friends/${encodeURIComponent(friendUid)}`, { method: 'DELETE' }),
 
   blockUser: (targetUid: string) =>
-    request<{ ok: boolean }>('/api/blocks', {
-      method: 'POST',
-      body: JSON.stringify({ targetUid }),
-    }),
+    request<{ ok: boolean }>('/api/blocks', { method: 'POST', body: JSON.stringify({ targetUid }) }),
 
   unblockUser: (targetUid: string) =>
-    request<{ ok: boolean }>(`/api/blocks/${encodeURIComponent(targetUid)}`, {
-      method: 'DELETE',
-    }),
+    request<{ ok: boolean }>(`/api/blocks/${encodeURIComponent(targetUid)}`, { method: 'DELETE' }),
 
-  getConversations: () => request<{ conversations: ConversationRecord[] }>('/api/conversations'),
+  getConversations: () =>
+    optionalWorkspaceRequest<{ conversations: ConversationRecord[] }>('/api/conversations', {
+      conversations: [],
+    }),
 
   openDirectConversation: (peerUid: string) =>
     request<{ conversation: ConversationRecord }>('/api/conversations/direct', {
@@ -203,7 +243,8 @@ export const api = {
     );
   },
 
-  getCalls: () => request<{ calls: CallRecord[] }>('/api/calls'),
+  getCalls: () =>
+    optionalWorkspaceRequest<{ calls: CallRecord[] }>('/api/calls', { calls: [] }),
 
   initiateCall: (calleeUid: string, callType: CallType) =>
     request<{ call: CallRecord }>('/api/calls/initiate', {
@@ -230,18 +271,12 @@ export const api = {
       token: string | null;
       roomName: string;
       iceServers: RtcIceServer[];
-    }>('/api/livekit/token', {
-      method: 'POST',
-      body: JSON.stringify({ callId }),
-    }),
+    }>('/api/livekit/token', { method: 'POST', body: JSON.stringify({ callId }) }),
 
   getVapidKey: () => request<{ publicKey: string }>('/api/push/vapid-key'),
 
   subscribePush: (sub: PushSubscriptionJSON) =>
-    request<{ ok: boolean }>('/api/push/subscribe', {
-      method: 'POST',
-      body: JSON.stringify(sub),
-    }),
+    request<{ ok: boolean }>('/api/push/subscribe', { method: 'POST', body: JSON.stringify(sub) }),
 
   unsubscribePush: (endpoint?: string) =>
     request<{ ok: boolean }>('/api/push/subscribe', {
