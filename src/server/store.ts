@@ -565,9 +565,6 @@ export const dbStore = {
     displayName: string;
     passwordHash: string;
     avatarUrl: string;
-    tokenId: string;
-    codeHash: string;
-    expiresAt: string;
     now: string;
   }): Promise<void> {
     if (!isPostgresMode()) {
@@ -582,7 +579,7 @@ export const dbStore = {
           uid: input.uid,
           email: input.email,
           passwordHash: input.passwordHash,
-          emailVerified: false,
+          emailVerified: true,
           authProvider: 'password',
           createdAt: input.now,
           updatedAt: input.now,
@@ -597,16 +594,6 @@ export const dbStore = {
           showOnlineStatus: true,
           createdAt: input.now,
           updatedAt: input.now,
-        });
-        db.verification_tokens.push({
-          id: input.tokenId,
-          uid: input.uid,
-          email: input.email,
-          purpose: 'verify_email',
-          codeHash: input.codeHash,
-          expiresAt: input.expiresAt,
-          used: false,
-          createdAt: input.now,
         });
       });
       return;
@@ -631,7 +618,7 @@ export const dbStore = {
 
       await client.query(
         `INSERT INTO users (uid, email, password_hash, email_verified, auth_provider, created_at, updated_at)
-         VALUES ($1, $2, $3, FALSE, 'password', $4, $4)`,
+         VALUES ($1, $2, $3, TRUE, 'password', $4, $4)`,
         [input.uid, input.email, input.passwordHash, input.now]
       );
       await client.query(
@@ -639,11 +626,6 @@ export const dbStore = {
          (uid, username, display_name, avatar_url, presence, allow_calls_from, show_online_status, created_at, updated_at)
          VALUES ($1, $2, $3, $4, 'offline', 'everyone', TRUE, $5, $5)`,
         [input.uid, input.username, input.displayName, input.avatarUrl, input.now]
-      );
-      await client.query(
-        `INSERT INTO verification_tokens (id, uid, email, purpose, code_hash, expires_at, used, created_at)
-         VALUES ($1, $2, $3, 'verify_email', $4, $5, FALSE, $6)`,
-        [input.tokenId, input.uid, input.email, input.codeHash, input.expiresAt, input.now]
       );
     });
   },
