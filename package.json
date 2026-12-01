@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "test:auth": "tsx --test src/lib/api.test.ts src/server/security.test.ts src/shared/validation.test.ts src/db/postgres-schema.test.ts",
     "db:migrate": "tsx scripts/migrate-firestore-to-pg.ts"
   },
   "dependencies": {
